@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Moviesdrives: watch and share videos</title>
 <link rel="icon" href="data:,">
+<title>Moviesdrives: watch and share videos</title>
 <meta name="description" content="Watch and share videos on Moviesdrives.">
 <style>
 :root{--bg:#fff;--fg:#17132b;--mute:#66627a;--line:#e4e1ee;--acc:#5b2be0;color-scheme:light dark}
@@ -32,6 +32,9 @@ main{padding-bottom:90px!important}
 .reel .frame{flex:1;min-height:0;aspect-ratio:auto;object-fit:contain}
 dialog select{width:100%;margin-bottom:10px;padding:8px;font:inherit}
 dialog label input{width:auto}
+img.av{width:28px;height:28px;aspect-ratio:1;border-radius:50%;vertical-align:middle;margin-right:8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.row input{flex:1;min-width:0}
 dialog{width:min(480px,94vw);background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px}
 dialog input,dialog textarea{width:100%;margin-bottom:10px}
 </style>
@@ -69,13 +72,6 @@ dialog input,dialog textarea{width:100%;margin-bottom:10px}
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
 // PASTE YOUR FIREBASE CONFIG HERE (public by design; the rules protect your data)
-// Import the functions you need from the SDKs you need
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
-
-// Your web app's Firebase configuration
-
-// Initialize Firebase
 const config = { apiKey:"AIzaSyDLfK7OrA3S0Gv6O3MBqSLZsYn0V5OFOUg", authDomain:"moviesdrives-3d6f1.firebaseapp.com", projectId:"moviesdrives-3d6f1", appId:"1:867164156798:web:c36c5a923d23c53212392f" };
 
 const $ = id => document.getElementById(id);
@@ -92,6 +88,57 @@ function player(v){
   const f = el(e.file ? "video" : "iframe", {src:e.src, className:"frame", controls:true, loading:"lazy"});
   f.setAttribute("allowfullscreen","");
   return f;
+}
+
+const avatar = src => el("img",{className:"av", alt:"", referrerPolicy:"no-referrer",
+  src: src || "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><circle cx='4.5' cy='4.5' r='4.5' fill='gray'/></svg>"});
+const info = v => (v.views||0)+" views · "+new Date(v.created).toLocaleDateString();
+const seen = new Set();
+
+function extras(v, box){
+  const ref = db.collection("videos").doc(v.id);
+  if(!seen.has(v.id)){
+    seen.add(v.id); v.views = (v.views||0)+1;
+    ref.update({views:firebase.firestore.FieldValue.increment(1)}).catch(console.warn);
+  }
+  const count = el("small",{textContent:info(v)});
+  const like = el("button",{textContent:"👍 Like"});
+  const share = el("button",{textContent:"↗ Share", onclick:()=>navigator.share
+    ? navigator.share({title:v.title, url:location.href}).catch(()=>{})
+    : navigator.clipboard.writeText(location.href).then(()=>share.textContent="Link copied")});
+  const actions = el("div",{className:"row"}); actions.append(like, share);
+  const by = el("div",{className:"row"}); by.append(avatar(v.photo), el("b",{textContent:v.author}));
+  const input = el("input",{placeholder:"Add a comment", maxLength:500});
+  const list = el("div"), form = el("div",{className:"row"});
+  const showLikes = async () => {
+    const s = await ref.collection("likes").get();
+    const mine = s.docs.some(d => d.id===user?.uid);
+    like.textContent = (mine?"👍 Liked ":"👍 Like ")+s.size;
+    like.onclick = async () => {
+      if(!user) return signIn();
+      const d = ref.collection("likes").doc(user.uid);
+      await (mine ? d.delete() : d.set({at:Date.now()})); showLikes();
+    };
+  };
+  const showComments = async () => {
+    const s = await ref.collection("comments").orderBy("created","desc").limit(50).get();
+    list.replaceChildren(...s.docs.map(d => {
+      const c = d.data(), row = el("p");
+      row.append(avatar(c.photo), el("b",{textContent:c.author+" "}), el("span",{textContent:c.text}));
+      if(user && (user.uid===c.uid || user.uid===v.uid))
+        row.append(" ", el("button",{textContent:"Delete", onclick:async()=>{ await d.ref.delete(); showComments(); }}));
+      return row;
+    }));
+  };
+  form.append(input, el("button",{textContent:"Post", className:"main", onclick:async()=>{
+    if(!user) return signIn();
+    const text = input.value.trim(); if(!text) return;
+    await ref.collection("comments").add({text, uid:user.uid, author:user.displayName||"User", photo:user.photoURL||"", created:Date.now()});
+    input.value = ""; showComments();
+  }}));
+  box.append(count, by, actions, el("p",{textContent:v.desc, style:"white-space:pre-wrap"}),
+    el("p",{textContent:v.tags.map(t=>"#"+t).join(" ")}), el("h3",{textContent:"Comments"}), form, list);
+  showLikes().catch(console.warn); showComments().catch(console.warn);
 }
 
 function embed(u){
@@ -123,9 +170,9 @@ function render(){
   document.title = v ? v.title + " | Moviesdrives" : "Moviesdrives: watch and share videos";
   meta("description", v ? v.desc.slice(0,160) : "Watch and share videos on Moviesdrives.");
   if(e){
-    watch.append(player(v), el("h1",{textContent:v.title}), el("small",{textContent:"By "+v.author}),
-      el("p",{textContent:v.desc, style:"white-space:pre-wrap"}),
-      el("p",{textContent:v.tags.map(t=>"#"+t).join(" ")}));
+    const box = el("div");
+    watch.append(player(v), el("h1",{textContent:v.title}), box);
+    extras(v, box);
     if(user?.uid === v.uid) watch.append(el("button",{textContent:"Delete video", onclick:async()=>{
       await db.collection("videos").doc(v.id).delete(); go(""); load();
     }}));
@@ -138,7 +185,7 @@ function render(){
   const list = videos.filter(x => x.id!==id && (x.title+" "+x.tags.join(" ")).toLowerCase().includes(q)
     && (!cat || x.category===cat) && (page!=="me" || x.uid===user?.uid));
   if(page==="me"){
-    if(user) watch.append(el("h2",{textContent:user.displayName||"My profile"}), el("p",{textContent:list.length+" videos posted"}),
+    if(user) watch.append(avatar(user.photoURL), el("h2",{textContent:user.displayName||"My profile"}), el("p",{textContent:list.length+" videos posted"}),
       el("button",{textContent:"Sign out", onclick:()=>auth.signOut()}), el("h3",{textContent:"My videos"}));
     else { watch.append(el("button",{textContent:"Sign in with Google", className:"main", onclick:signIn})); return $("grid").replaceChildren(); }
   }
@@ -150,9 +197,11 @@ function render(){
     if(!box.children.length) box.textContent = "No reels yet. Post one with the + button.";
     watch.append(box); return $("grid").replaceChildren();
   }
+  if(v) watch.append(el("h2",{textContent:"Up next"}));
+  $("navMe").replaceChildren(...(user ? [avatar(user.photoURL), "Profile"] : ["👤 Profile"]));
   $("grid").replaceChildren(...list.map(x => {
     const a = el("a",{href:"?v="+x.id, onclick:ev=>{ev.preventDefault(); go("?v="+x.id)}});
-    a.append(el("img",{src:x.thumb, alt:x.title, loading:"lazy"}), el("h3",{textContent:x.title}), el("small",{textContent:x.author}));
+    a.append(el("img",{src:x.thumb, alt:x.title, loading:"lazy"}), el("h3",{textContent:x.title}), avatar(x.photo), el("small",{textContent:x.author+" · "+info(x)}));
     return a;
   }));
   if(!list.length && !v) $("grid").textContent = "No videos found. Press Create to add one.";
@@ -170,7 +219,7 @@ async function load(){
   render();
 }
 
-if(config.apiKey === "PASTE"){
+if(config.apiKey === "AIzaSyDLfK7OrA3S0Gv6O3MBqSLZsYn0V5OFOUg"){
   $("grid").textContent = "Setup needed: add your Firebase config in index.html.";
 } else {
   firebase.initializeApp(config);
@@ -185,7 +234,7 @@ if(config.apiKey === "PASTE"){
     try{
       const ref = await db.collection("videos").add({ url, title, thumb, desc:$("desc").value.trim(),
         tags:$("tags").value.split(",").map(t=>t.trim()).filter(Boolean).slice(0,15),
-        category:$("cat").value, reel:$("reel").checked, uid:user.uid, author:user.displayName||"User", created:Date.now() });
+        category:$("cat").value, reel:$("reel").checked, uid:user.uid, author:user.displayName||"User", photo:user.photoURL||"", created:Date.now() });
       $("dlg").close(); await load(); go("?v="+ref.id);
     }catch(x){ $("err").textContent = "Could not publish: "+x.message; }
     $("publish").disabled = false;
