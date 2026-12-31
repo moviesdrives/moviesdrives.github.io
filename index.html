@@ -72,7 +72,13 @@ dialog input,dialog textarea{width:100%;margin-bottom:10px}
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
 // PASTE YOUR FIREBASE CONFIG HERE (public by design; the rules protect your data)
-const config = { apiKey:"AIzaSyDLfK7OrA3S0Gv6O3MBqSLZsYn0V5OFOUg", authDomain:"moviesdrives-3d6f1.firebaseapp.com", projectId:"moviesdrives-3d6f1", appId:"1:867164156798:web:c36c5a923d23c53212392f" };
+  const Config = {
+  apiKey: "AIzaSyDLfK7OrA3S0Gv6O3MBqSLZsYn0V5OFOUg",
+  authDomain: "moviesdrives-3d6f1.firebaseapp.com",
+  projectId: "moviesdrives-3d6f1",
+  appId: "1:867164156798:web:c36c5a923d23c53212392f",
+  measurementId: "G-YJN8NTM5ED"
+};
 
 const $ = id => document.getElementById(id);
 const el = (tag, props={}) => Object.assign(document.createElement(tag), props);
@@ -219,7 +225,7 @@ async function load(){
   render();
 }
 
-if(config.apiKey === "AIzaSyDLfK7OrA3S0Gv6O3MBqSLZsYn0V5OFOUg"){
+if(config.apiKey === "PASTE"){
   $("grid").textContent = "Setup needed: add your Firebase config in index.html.";
 } else {
   firebase.initializeApp(config);
