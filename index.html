@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Moviesdrives: watch and share videos</title>
+<meta name="description" content="Watch and share videos on Moviesdrives.">
+<style>
+:root{--bg:#fff;--fg:#17132b;--mute:#66627a;--line:#e4e1ee;--acc:#5b2be0;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141121;--fg:#f1eefc;--mute:#a7a2bd;--line:#2e2946;--acc:#a388ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+header{display:flex;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:20px;color:var(--acc);cursor:pointer}
+input,textarea,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button{cursor:pointer}.main{background:var(--acc);color:var(--bg);border:0}
+#q{flex:1;min-width:120px}
+main{padding:16px;max-width:1200px;margin:auto}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px}
+a{color:inherit;text-decoration:none}
+img,.frame{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;border:0;background:var(--line)}
+h3{font-size:15px;margin:8px 0 0}small{color:var(--mute)}
+header{position:sticky;top:0;background:var(--bg);z-index:2}
+#cats{display:flex;gap:8px;overflow-x:auto;width:100%;scrollbar-width:none}
+#cats button{white-space:nowrap}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:space-around;background:var(--bg);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom));z-index:2}
+nav button{border:0}nav button.on{color:var(--acc);font-weight:700}
+main{padding-bottom:90px!important}
+.reels{height:70vh;overflow-y:auto;scroll-snap-type:y mandatory}
+.reel{height:70vh;scroll-snap-align:start;max-width:400px;margin:auto;display:flex;flex-direction:column}
+.reel .frame{flex:1;min-height:0;aspect-ratio:auto;object-fit:contain}
+dialog select{width:100%;margin-bottom:10px;padding:8px;font:inherit}
+dialog label input{width:auto}
+img.av{width:28px;height:28px;aspect-ratio:1;border-radius:50%;vertical-align:middle;margin-right:8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.row input{flex:1;min-width:0}
+dialog{width:min(480px,94vw);background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px}
+dialog input,dialog textarea{width:100%;margin-bottom:10px}
+</style>
+</head>
+<body>
+<header>
+  <b id="home">Moviesdrives</b>
+  <input id="q" placeholder="Search videos or tags" aria-label="Search">
+  <div id="cats"></div>
+</header>
+<main><div id="watch"></div><div id="grid">Loading videos…</div></main>
+<nav>
+  <button id="navHome">🏠 Home</button>
+  <button id="navReels">🎬 Reels</button>
+  <button class="main" id="create" aria-label="Post a video">＋</button>
+  <button id="navMe">👤 Profile</button>
+</nav>
+
+<dialog id="dlg">
+  <h2>New video</h2>
+  <input id="url" placeholder="Video URL (YouTube, Vimeo, Dailymotion, .mp4)">
+  <input id="thumb" placeholder="Thumbnail image URL (optional for YouTube)">
+  <input id="title" placeholder="Title" maxlength="100">
+  <textarea id="desc" placeholder="Description" rows="4" maxlength="3000"></textarea>
+  <input id="tags" placeholder="Tags, separated by commas" maxlength="300">
+  <select id="cat" aria-label="Category"></select>
+  <p><label><input type="checkbox" id="reel"> Show in Reels (short video)</label></p>
+  <p id="err" role="alert"></p>
+  <button class="main" id="publish">Publish</button>
+  <button id="cancel">Cancel</button>
+</dialog>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// PASTE YOUR FIREBASE CONFIG HERE (public by design; the rules protect your data)
+const config = {
+  apiKey: "AIzaSyDLfK7OrA3S0Gv6O3MBqSLZsYn0V5OFOUg",
+  authDomain: "moviesdrives-3d6f1.firebaseapp.com",
+  projectId: "moviesdrives-3d6f1",
+  appId: "1:867164156798:web:c36c5a923d23c53212392f"
+};
+
+const $ = id => document.getElementById(id);
+const el = (tag, props={}) => Object.assign(document.createElement(tag), props);
+let db, auth, videos = [], user = null;
+
+const CATS = ["Home","Anime","South","Hollywood","Bollywood","Comedy","Fun","AI Videos"];
+$("cats").append(...CATS.map(c => el("button",{textContent:c, onclick:()=>go(c==="Home"?"":"?c="+encodeURIComponent(c))})));
+$("cat").append(...CATS.slice(1).map(c => el("option",{textContent:c})));
+const signIn = () => auth && auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+
+function player(v){
+  const e = embed(v.url);
+  const f = el(e.file ? "video" : "iframe", {src:e.src, className:"frame", controls:true, loading:"lazy"});
+  f.setAttribute("allowfullscreen","");
+  return f;
+}
+
+const avatar = src => el("img",{className:"av", alt:"", referrerPolicy:"no-referrer",
+  src: src || "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><circle cx='4.5' cy='4.5' r='4.5' fill='gray'/></svg>"});
+const info = v => (v.views||0)+" views · "+new Date(v.created).toLocaleDateString();
+const seen = new Set();
+
+function extras(v, box){
+  const ref = db.collection("videos").doc(v.id);
+  if(!seen.has(v.id)){
+    seen.add(v.id); v.views = (v.views||0)+1;
+    ref.update({views:firebase.firestore.FieldValue.increment(1)}).catch(console.warn);
+  }
+  const count = el("small",{textContent:info(v)});
+  const like = el("button",{textContent:"👍 Like"});
+  const share = el("button",{textContent:"↗ Share", onclick:()=>navigator.share
+    ? navigator.share({title:v.title, url:location.href}).catch(()=>{})
+    : navigator.clipboard.writeText(location.href).then(()=>share.textContent="Link copied")});
+  const actions = el("div",{className:"row"}); actions.append(like, share);
+  const by = el("div",{className:"row"}); by.append(avatar(v.photo), el("b",{textContent:v.author}));
+  const input = el("input",{placeholder:"Add a comment", maxLength:500});
+  const list = el("div"), form = el("div",{className:"row"});
+  const showLikes = async () => {
+    const s = await ref.collection("likes").get();
+    const mine = s.docs.some(d => d.id===user?.uid);
+    like.textContent = (mine?"👍 Liked ":"👍 Like ")+s.size;
+    like.onclick = async () => {
+      if(!user) return signIn();
+      const d = ref.collection("likes").doc(user.uid);
+      await (mine ? d.delete() : d.set({at:Date.now()})); showLikes();
+    };
+  };
+  const showComments = async () => {
+    const s = await ref.collection("comments").orderBy("created","desc").limit(50).get();
+    list.replaceChildren(...s.docs.map(d => {
+      const c = d.data(), row = el("p");
+      row.append(avatar(c.photo), el("b",{textContent:c.author+" "}), el("span",{textContent:c.text}));
+      if(user && (user.uid===c.uid || user.uid===v.uid))
+        row.append(" ", el("button",{textContent:"Delete", onclick:async()=>{ await d.ref.delete(); showComments(); }}));
+      return row;
+    }));
+  };
+  form.append(input, el("button",{textContent:"Post", className:"main", onclick:async()=>{
+    if(!user) return signIn();
+    const text = input.value.trim(); if(!text) return;
+    await ref.collection("comments").add({text, uid:user.uid, author:user.displayName||"User", photo:user.photoURL||"", created:Date.now()});
+    input.value = ""; showComments();
+  }}));
+  box.append(count, by, actions, el("p",{textContent:v.desc, style:"white-space:pre-wrap"}),
+    el("p",{textContent:v.tags.map(t=>"#"+t).join(" ")}), el("h3",{textContent:"Comments"}), form, list);
+  showLikes().catch(console.warn); showComments().catch(console.warn);
+}
+
+function embed(u){
+  let m;
+  if(m = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/))([\w-]{11})/))
+    return {src:"https://www.youtube.com/embed/"+m[1], thumb:`https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg`};
+  if(m = u.match(/vimeo\.com\/(\d+)/)) return {src:"https://player.vimeo.com/video/"+m[1]};
+  if(m = u.match(/(?:dailymotion\.com\/video\/|dai\.ly\/)(\w+)/)) return {src:"https://www.dailymotion.com/embed/video/"+m[1]};
+  if(/^https:\/\/\S+\.mp4(\?\S*)?$/.test(u)) return {src:u, file:true};
+  return null;
+}
+
+function meta(name, value){
+  let m = document.querySelector(`meta[name="${name}"]`);
+  if(!m) document.head.append(m = el("meta",{name}));
+  m.content = value;
+}
+
+function render(){
+  const params = new URLSearchParams(location.search);
+  const id = params.get("v"), page = params.get("p"), cat = params.get("c");
+  [...$("cats").children].forEach(b => b.className = !page && !id && b.textContent===(cat||"Home") ? "main" : "");
+  $("navHome").className = !page ? "on" : "";
+  $("navReels").className = page==="reels" ? "on" : "";
+  $("navMe").className = page==="me" ? "on" : "";
+  const v = videos.find(x => x.id === id), e = v && embed(v.url);
+  const watch = $("watch"); watch.replaceChildren();
+  $("ld")?.remove();
+  document.title = v ? v.title + " | Moviesdrives" : "Moviesdrives: watch and share videos";
+  meta("description", v ? v.desc.slice(0,160) : "Watch and share videos on Moviesdrives.");
+  if(e){
+    const box = el("div");
+    watch.append(player(v), el("h1",{textContent:v.title}), box);
+    extras(v, box);
+    if(user?.uid === v.uid) watch.append(el("button",{textContent:"Delete video", onclick:async()=>{
+      await db.collection("videos").doc(v.id).delete(); go(""); load();
+    }}));
+    document.head.append(el("script",{id:"ld", type:"application/ld+json", textContent:JSON.stringify({
+      "@context":"https://schema.org","@type":"VideoObject", name:v.title, description:v.desc||v.title,
+      thumbnailUrl:v.thumb, uploadDate:new Date(v.created).toISOString(),
+      [e.file?"contentUrl":"embedUrl"]:e.src })}));
+  }
+  const q = $("q").value.toLowerCase();
+  const list = videos.filter(x => x.id!==id && (x.title+" "+x.tags.join(" ")).toLowerCase().includes(q)
+    && (!cat || x.category===cat) && (page!=="me" || x.uid===user?.uid));
+  if(page==="me"){
+    if(user) watch.append(avatar(user.photoURL), el("h2",{textContent:user.displayName||"My profile"}), el("p",{textContent:list.length+" videos posted"}),
+      el("button",{textContent:"Sign out", onclick:()=>auth.signOut()}), el("h3",{textContent:"My videos"}));
+    else { watch.append(el("button",{textContent:"Sign in with Google", className:"main", onclick:signIn})); return $("grid").replaceChildren(); }
+  }
+  if(page==="reels"){
+    const box = el("div",{className:"reels"});
+    box.append(...list.filter(x => (x.reel || x.url.includes("/shorts/")) && embed(x.url)).map(x => {
+      const d = el("div",{className:"reel"}); d.append(player(x), el("h3",{textContent:x.title})); return d;
+    }));
+    if(!box.children.length) box.textContent = "No reels yet. Post one with the + button.";
+    watch.append(box); return $("grid").replaceChildren();
+  }
+  if(v) watch.append(el("h2",{textContent:"Up next"}));
+  $("navMe").replaceChildren(...(user ? [avatar(user.photoURL), "Profile"] : ["👤 Profile"]));
+  $("grid").replaceChildren(...list.map(x => {
+    const a = el("a",{href:"?v="+x.id, onclick:ev=>{ev.preventDefault(); go("?v="+x.id)}});
+    a.append(el("img",{src:x.thumb, alt:x.title, loading:"lazy"}), el("h3",{textContent:x.title}), avatar(x.photo), el("small",{textContent:x.author+" · "+info(x)}));
+    return a;
+  }));
+  if(!list.length && !v) $("grid").textContent = "No videos found. Press Create to add one.";
+}
+
+function go(query){ history.pushState(null,"",location.pathname+query); render(); scrollTo(0,0); }
+async function load(){
+  const s = await db.collection("videos").orderBy("created","desc").limit(200).get();
+  videos = s.docs.map(d => ({id:d.id, ...d.data()}));
+  const id = new URLSearchParams(location.search).get("v");
+  if(id && !videos.some(x=>x.id===id)){
+    const d = await db.collection("videos").doc(id).get();
+    if(d.exists) videos.push({id, ...d.data()});
+  }
+  render();
+}
+
+if(config.apiKey === "PASTE"){
+  $("grid").textContent = "Setup needed: add your Firebase config in index.html.";
+} else {
+  firebase.initializeApp(config);
+  db = firebase.firestore(); auth = firebase.auth();
+  auth.onAuthStateChanged(u => { user = u; render(); });
+  $("create").onclick = () => user ? $("dlg").showModal() : signIn();
+  $("publish").onclick = async () => {
+    const url = $("url").value.trim(), title = $("title").value.trim(), e = embed(url);
+    const thumb = $("thumb").value.trim() || e?.thumb || "";
+    if(!e || !title || !thumb.startsWith("https://")) return $("err").textContent = "Add a supported video URL, a title and an https thumbnail URL.";
+    $("publish").disabled = true;
+    try{
+      const ref = await db.collection("videos").add({ url, title, thumb, desc:$("desc").value.trim(),
+        tags:$("tags").value.split(",").map(t=>t.trim()).filter(Boolean).slice(0,15),
+        category:$("cat").value, reel:$("reel").checked, uid:user.uid, author:user.displayName||"User", photo:user.photoURL||"", created:Date.now() });
+      $("dlg").close(); await load(); go("?v="+ref.id);
+    }catch(x){ $("err").textContent = "Could not publish: "+x.message; }
+    $("publish").disabled = false;
+  };
+  load().catch(x => $("grid").textContent = "Could not load videos: "+x.message);
+}
+$("cancel").onclick = () => $("dlg").close();
+$("home").onclick = $("navHome").onclick = () => go("");
+$("navReels").onclick = () => go("?p=reels");
+$("navMe").onclick = () => go("?p=me");
+$("q").oninput = render;
+onpopstate = render;
+</script>
+</body>
+</html>
