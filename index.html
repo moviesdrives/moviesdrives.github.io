@@ -171,7 +171,6 @@ function credit(v){
 }
 
 const POLICY = [
-  ["Contact","Questions, reports and removal requests: "+MAIL],
   ["Content rules","Post only videos you made or have permission to share. No pirated movies, adult, hateful, violent or misleading content. We may remove any video or comment."],
   ["Copyright and removal","Videos play from third-party services such as YouTube and belong to their owners. If your work is shown here and you want it removed, email us the page link and proof that you own it."],
   ["Privacy","When you sign in with Google, we receive your basic account details. Your name and photo appear publicly with your videos and comments. Data is stored in Google Firebase. History, Saved and Following stay in your browser. Embedded players such as YouTube may use cookies under their own policies. Email us to ask for your data to be deleted."],
@@ -266,7 +265,6 @@ function render(){
   }
   if(page==="policy"){
     watch.append(el("h1",{textContent:"Policy and contact"}), ...POLICY.flatMap(([h,t]) => [el("h3",{textContent:h}), el("p",{textContent:t})]),
-      el("a",{textContent:"✉ Email us", href:"mailto:"+MAIL, style:"text-decoration:underline"}));
     return $("grid").replaceChildren();
   }
   const q = $("q").value.toLowerCase();
